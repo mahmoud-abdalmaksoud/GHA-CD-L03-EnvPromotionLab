@@ -1,0 +1,40 @@
+name: CD Promotion Pipeline — Staging VPS to Production VPS
+
+# ==============================================================================
+# LESSON 03 — MILESTONE 3 TODO SKELETON
+# ==============================================================================
+# Your mission: Orchestrate promotion of the EXACT SAME immutable release
+# from `staging` → (Manual Approval Gate) → `production`.
+#
+# Required Engineering Elements:
+#   1. Triggers:
+#        - `release: types: [published]`
+#        - `workflow_dispatch:` with input `release_tag` (for manual promotion / testing)
+#   2. Resolve target release tag cleanly (from release event OR workflow_dispatch input).
+#   3. Job `deploy-staging`: calls `./.github/workflows/_reusable-deploy-vps.yml`
+#      with `environment_name: staging`, `secrets: inherit`.
+#   4. Job `deploy-production`: `needs: deploy-staging`, calls the SAME reusable workflow
+#      with `environment_name: production`, `secrets: inherit`.
+# ==============================================================================
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to promote (e.g. v1.1.0)'
+        required: true
+        type: string
+  # TODO [M3.1]: Add `release: types: [published]` trigger
+
+permissions:
+  contents: read
+
+jobs:
+  # TODO [M3.2]: Call _reusable-deploy-vps.yml for `staging`
+  # TODO [M3.3]: Call _reusable-deploy-vps.yml for `production` with `needs: deploy-staging`
+  placeholder:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "TODO: Implement cd-promote.yml in Lesson 03 Milestone 3."
+          exit 1

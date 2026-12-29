@@ -1,0 +1,29 @@
+services:
+  ticketflow-api:
+    image: ${API_IMAGE_REF}
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      APP_VERSION: ${APP_VERSION}
+      APP_COMMIT_SHA: ${APP_COMMIT_SHA}
+      Logging__LogLevel__Default: ${LOG_LEVEL:-Information}
+      TicketFlow__MaxTicketsPerOrder: ${MAX_TICKETS_PER_ORDER:-5}
+      TicketFlow__FeatureBannerText: ${FEATURE_BANNER_TEXT:-Standard Release}
+    networks:
+      - ticketflow-net
+
+  ticketflow-web:
+    image: ${WEB_IMAGE_REF}
+    restart: unless-stopped
+    depends_on:
+      - ticketflow-api
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - ./runtime-config:/usr/share/nginx/html/assets/config:ro
+    networks:
+      - ticketflow-net
+
+networks:
+  ticketflow-net:
+    driver: bridge

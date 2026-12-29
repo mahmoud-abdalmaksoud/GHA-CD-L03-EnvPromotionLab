@@ -1,0 +1,28 @@
+services:
+  ticketflow-api:
+    build:
+      context: ..
+      dockerfile: src/TicketFlow.Api/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      APP_VERSION: local-dev
+      APP_COMMIT_SHA: local
+      Logging__LogLevel__Default: Debug
+      TicketFlow__FeatureBannerText: Local Compose Baseline
+    networks:
+      - ticketflow-local
+
+  ticketflow-web:
+    build:
+      context: ..
+      dockerfile: src/ticketflow-web/Dockerfile
+    depends_on:
+      - ticketflow-api
+    ports:
+      - "8080:80"
+    networks:
+      - ticketflow-local
+
+networks:
+  ticketflow-local:
+    driver: bridge

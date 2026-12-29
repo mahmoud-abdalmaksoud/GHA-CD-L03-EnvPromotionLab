@@ -1,0 +1,58 @@
+name: Reusable VPS Deployment & Verification
+
+# ==============================================================================
+# LESSON 03 — MILESTONE 2 TODO SKELETON
+# ==============================================================================
+# Your mission: Complete this reusable workflow so BOTH `staging` and `production`
+# deploy using the EXACT SAME steps, driven purely by GitHub Environment context!
+#
+# Required Engineering Elements (see LAB-GUIDE.md & Master Plan Lesson 03):
+#   1. Trigger: `on: workflow_call:` with inputs:
+#        - environment_name (string, required: true)
+#        - release_tag (string, required: true)
+#   2. Least-privilege permissions (`contents: read`).
+#   3. Job-level `environment:` binding with dynamic `name:` and `url: ${{ vars.APP_PUBLIC_URL }}`.
+#   4. Job-level `concurrency:` with group `deploy-${{ inputs.environment_name }}`
+#      and `cancel-in-progress: false` (WHY false? Explain during Milestone 2!).
+#   5. Steps:
+#        a. Checkout repo (for wait-for-ready.sh & Playwright E2E tests).
+#        b. Download release assets via `gh release download "${{ inputs.release_tag }}"`.
+#        c. Verify `VPS_HOST` & `VPS_SSH_KEY` are present (fail fast if environment typo!).
+#        d. Configure SSH cleanly using `VPS_SSH_KEY` + `VPS_KNOWN_HOSTS` (NO StrictHostKeyChecking=no!).
+#        e. Transfer release assets & configs to `/opt/ticketflow` via `scp` and run `deploy-vps.sh`.
+#        f. Run bounded readiness check (`./deploy/scripts/wait-for-ready.sh "${{ vars.APP_PUBLIC_URL }}"`).
+#        g. Run Playwright E2E smoke tests against `${{ vars.APP_PUBLIC_URL }}`
+#           with EXPECTED_ENV_LABEL & EXPECTED_VERSION.
+#        h. Write Deployment & Verification Summary to `$GITHUB_STEP_SUMMARY` with `if: always()`.
+# ==============================================================================
+
+on:
+  workflow_call:
+    inputs:
+      environment_name:
+        required: true
+        type: string
+      release_tag:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-and-verify:
+    name: Deploy & Verify (${{ inputs.environment_name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # TODO [M2.1]: Bind this job to the GitHub Environment & expose its public URL
+    # environment:
+    #   name: ...
+    #   url: ...
+
+    # TODO [M2.2]: Add concurrency guard (group per environment, cancel-in-progress: false)
+
+    steps:
+      - name: Placeholder — Complete Milestone 2 TODOs
+        run: |
+          echo "TODO: Implement _reusable-deploy-vps.yml in Lesson 03 Milestone 2."
+          exit 1

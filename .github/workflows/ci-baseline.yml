@@ -1,0 +1,110 @@
+name: CI Baseline — Build, Push Immutable Digests & Draft Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build & Unit Test (.NET 10)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore, build & test API
+        run: |
+          dotnet test tests/TicketFlow.Api.Tests/TicketFlow.Api.Tests.csproj -c Release
+
+  package-and-draft-release:
+    name: Build Immutable GHCR Images & Draft Release
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Normalize lowercase image owner
+        id: meta
+        run: |
+          OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          TAG_NAME="${GITHUB_REF_NAME}"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          echo "owner=${OWNER_LOWER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push TicketFlow API image
+        id: build-api
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: src/TicketFlow.Api/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ steps.meta.outputs.owner }}/ticketflow-l03-api:${{ steps.meta.outputs.tag }}
+
+      - name: Build and push TicketFlow Web (Angular) image ONCE
+        id: build-web
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: src/ticketflow-web/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ steps.meta.outputs.owner }}/ticketflow-l03-web:${{ steps.meta.outputs.tag }}
+
+      - name: Generate immutable release-manifest.json
+        run: |
+          cat > release-manifest.json <<EOF
+          {
+            "version": "${{ steps.meta.outputs.tag }}",
+            "commitSha": "${{ steps.meta.outputs.short_sha }}",
+            "fullCommitSha": "${{ github.sha }}",
+            "apiImageDigest": "ghcr.io/${{ steps.meta.outputs.owner }}/ticketflow-l03-api@${{ steps.build-api.outputs.digest }}",
+            "webImageDigest": "ghcr.io/${{ steps.meta.outputs.owner }}/ticketflow-l03-web@${{ steps.build-web.outputs.digest }}",
+            "builtAtUtc": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          }
+          EOF
+          cat release-manifest.json
+
+      - name: Create Draft GitHub Release with Deployment Assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Note: Creating a DRAFT release with GITHUB_TOKEN lets you inspect the manifest
+          # and click "Publish release" in GitHub UI, which reliably triggers `on: release: [published]`.
+          gh release create "${{ steps.meta.outputs.tag }}" \
+            release-manifest.json \
+            deploy/docker-compose.deploy.yml \
+            deploy/scripts/deploy-vps.sh \
+            deploy/config/staging.config.json \
+            deploy/config/production.config.json \
+            --draft \
+            --title "TicketFlow ${{ steps.meta.outputs.tag }}" \
+            --notes "Immutable CI build for commit \`${{ steps.meta.outputs.short_sha }}\`. Click **Publish release** to trigger CD promotion."

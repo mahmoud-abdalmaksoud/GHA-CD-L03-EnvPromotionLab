@@ -1,0 +1,5 @@
+{
+  "environmentLabel": "LOCAL",
+  "badgeColor": "#38bdf8",
+  "bannerMessage": "Running locally via Docker Compose or ng serve"
+}
