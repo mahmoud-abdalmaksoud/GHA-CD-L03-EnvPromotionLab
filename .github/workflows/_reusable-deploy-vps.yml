@@ -1,38 +1,14 @@
 name: Reusable VPS Deployment & Verification
 
-# ==============================================================================
-# LESSON 03 — MILESTONE 2 TODO SKELETON
-# ==============================================================================
-# Your mission: Complete this reusable workflow so BOTH `staging` and `production`
-# deploy using the EXACT SAME steps, driven purely by GitHub Environment context!
-#
-# Required Engineering Elements (see LAB-GUIDE.md & Master Plan Lesson 03):
-#   1. Trigger: `on: workflow_call:` with inputs:
-#        - environment_name (string, required: true)
-#        - release_tag (string, required: true)
-#   2. Least-privilege permissions (`contents: read`).
-#   3. Job-level `environment:` binding with dynamic `name:` and `url: ${{ vars.APP_PUBLIC_URL }}`.
-#   4. Job-level `concurrency:` with group `deploy-${{ inputs.environment_name }}`
-#      and `cancel-in-progress: false` (WHY false? Explain during Milestone 2!).
-#   5. Steps:
-#        a. Checkout repo (for wait-for-ready.sh & Playwright E2E tests).
-#        b. Download release assets via `gh release download "${{ inputs.release_tag }}"`.
-#        c. Verify `VPS_HOST` & `VPS_SSH_KEY` are present (fail fast if environment typo!).
-#        d. Configure SSH cleanly using `VPS_SSH_KEY` + `VPS_KNOWN_HOSTS` (NO StrictHostKeyChecking=no!).
-#        e. Transfer release assets & configs to `/opt/ticketflow` via `scp` and run `deploy-vps.sh`.
-#        f. Run bounded readiness check (`./deploy/scripts/wait-for-ready.sh "${{ vars.APP_PUBLIC_URL }}"`).
-#        g. Run Playwright E2E smoke tests against `${{ vars.APP_PUBLIC_URL }}`
-#           with EXPECTED_ENV_LABEL & EXPECTED_VERSION.
-#        h. Write Deployment & Verification Summary to `$GITHUB_STEP_SUMMARY` with `if: always()`.
-# ==============================================================================
-
 on:
   workflow_call:
     inputs:
       environment_name:
+        description: 'Target GitHub Environment name (staging or production)'
         required: true
         type: string
       release_tag:
+        description: 'Immutable release tag to deploy (e.g. v1.1.0)'
         required: true
         type: string
 
@@ -42,17 +18,181 @@ permissions:
 jobs:
   deploy-and-verify:
     name: Deploy & Verify (${{ inputs.environment_name }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # TODO [M2.1]: Bind this job to the GitHub Environment & expose its public URL
-    # environment:
-    #   name: ...
-    #   url: ...
 
-    # TODO [M2.2]: Add concurrency guard (group per environment, cancel-in-progress: false)
+    # Bind job dynamically to the GitHub Environment & expose its public URL
+    environment:
+      name: ${{ inputs.environment_name }}
+      url: ${{ vars.APP_PUBLIC_URL }}
+
+    # Queue concurrent deploys per environment instead of cancelling mid-deploy
+    concurrency:
+      group: deploy-${{ inputs.environment_name }}
+      cancel-in-progress: false
 
     steps:
-      - name: Placeholder — Complete Milestone 2 TODOs
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fail-fast validate environment configuration
+        env:
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER }}
+          VPS_KNOWN_HOSTS: ${{ vars.VPS_KNOWN_HOSTS }}
+          APP_PUBLIC_URL: ${{ vars.APP_PUBLIC_URL }}
+          EXPECTED_ENV_LABEL: ${{ vars.EXPECTED_ENV_LABEL }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
         run: |
-          echo "TODO: Implement _reusable-deploy-vps.yml in Lesson 03 Milestone 2."
-          exit 1
+          set -euo pipefail
+          missing=0
+          for var_name in VPS_HOST VPS_USER VPS_KNOWN_HOSTS APP_PUBLIC_URL EXPECTED_ENV_LABEL VPS_SSH_KEY; do
+            if [[ -z "${!var_name:-}" ]]; then
+              echo "::error::Missing required environment setting '${var_name}' for environment '${{ inputs.environment_name }}'. Check for typos in environment name or missing secrets/variables."
+              missing=1
+            fi
+          done
+          if [[ "${missing}" -ne 0 ]]; then
+            exit 1
+          fi
+          echo "Environment '${{ inputs.environment_name }}' configuration validated."
+
+      - name: Download immutable release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          gh release download "${{ inputs.release_tag }}" \
+            --repo "${{ github.repository }}" \
+            --dir release-assets \
+            --pattern "release-manifest.json" \
+            --pattern "docker-compose.deploy.yml" \
+            --pattern "deploy-vps.sh" \
+            --pattern "staging.config.json" \
+            --pattern "production.config.json"
+          chmod +x release-assets/deploy-vps.sh
+          cat release-assets/release-manifest.json
+
+          {
+            echo "API_DIGEST=$(jq -r '.apiImageDigest' release-assets/release-manifest.json)"
+            echo "WEB_DIGEST=$(jq -r '.webImageDigest' release-assets/release-manifest.json)"
+            echo "APP_VERSION=$(jq -r '.version' release-assets/release-manifest.json)"
+            echo "COMMIT_SHA=$(jq -r '.commitSha' release-assets/release-manifest.json)"
+          } >> "$GITHUB_ENV"
+
+      - name: Configure SSH key and verified known_hosts
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ vars.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${VPS_SSH_KEY}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "${VPS_KNOWN_HOSTS}" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Transfer release assets and deploy to VPS
+        env:
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER }}
+          TARGET_ENV: ${{ inputs.environment_name }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          DEPLOYED_BY: ${{ github.actor }}
+          LOG_LEVEL: ${{ vars.LOG_LEVEL }}
+          MAX_TICKETS_PER_ORDER: ${{ vars.MAX_TICKETS_PER_ORDER }}
+          FEATURE_BANNER_TEXT: ${{ vars.FEATURE_BANNER_TEXT }}
+        run: |
+          set -euo pipefail
+          SSH_OPTS="-i ~/.ssh/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts"
+          REMOTE="${VPS_USER}@${VPS_HOST}"
+
+          ssh ${SSH_OPTS} "${REMOTE}" "mkdir -p /opt/ticketflow/config /opt/ticketflow/runtime-config /opt/ticketflow/logs && chmod 0755 /opt/ticketflow/config /opt/ticketflow/runtime-config"
+
+          scp ${SSH_OPTS} \
+            release-assets/release-manifest.json \
+            release-assets/docker-compose.deploy.yml \
+            release-assets/deploy-vps.sh \
+            "${REMOTE}:/opt/ticketflow/"
+
+          scp ${SSH_OPTS} \
+            release-assets/staging.config.json \
+            release-assets/production.config.json \
+            "${REMOTE}:/opt/ticketflow/config/"
+
+          ssh ${SSH_OPTS} "${REMOTE}" \
+            "chmod +x /opt/ticketflow/deploy-vps.sh && \
+             DEPLOY_DIR=/opt/ticketflow \
+             TARGET_ENV='${TARGET_ENV}' \
+             RELEASE_TAG='${RELEASE_TAG}' \
+             DEPLOYED_BY='${DEPLOYED_BY}' \
+             LOG_LEVEL='${LOG_LEVEL}' \
+             MAX_TICKETS_PER_ORDER='${MAX_TICKETS_PER_ORDER}' \
+             FEATURE_BANNER_TEXT='${FEATURE_BANNER_TEXT}' \
+             /opt/ticketflow/deploy-vps.sh && \
+             chmod 0644 /opt/ticketflow/runtime-config/config.json"
+
+      - name: Run bounded readiness health check
+        id: health
+        run: |
+          set -euo pipefail
+          chmod +x ./deploy/scripts/wait-for-ready.sh
+          ./deploy/scripts/wait-for-ready.sh "${{ vars.APP_PUBLIC_URL }}"
+
+      - name: Setup Node.js for Playwright E2E
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Playwright dependencies and Chromium
+        working-directory: tests/TicketFlow.E2E
+        run: |
+          npm install
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E smoke tests
+        id: e2e
+        working-directory: tests/TicketFlow.E2E
+        env:
+          APP_PUBLIC_URL: ${{ vars.APP_PUBLIC_URL }}
+          EXPECTED_ENV_LABEL: ${{ vars.EXPECTED_ENV_LABEL }}
+          EXPECTED_VERSION: ${{ env.APP_VERSION }}
+        run: npx playwright test
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failure-${{ inputs.environment_name }}-${{ inputs.release_tag }}
+          path: |
+            tests/TicketFlow.E2E/playwright-report/
+            tests/TicketFlow.E2E/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Write Deployment & Verification Summary
+        if: always()
+        run: |
+          {
+            echo "## Deployment & Verification — \`${{ inputs.environment_name }}\`"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| **Environment** | \`${{ inputs.environment_name }}\` |"
+            echo "| **Public URL** | ${{ vars.APP_PUBLIC_URL }} |"
+            echo "| **Release Tag** | \`${{ inputs.release_tag }}\` |"
+            echo "| **Commit SHA** | \`${{ env.COMMIT_SHA || 'N/A' }}\` |"
+            echo "| **API Digest** | \`${{ env.API_DIGEST || 'N/A' }}\` |"
+            echo "| **Web Digest** | \`${{ env.WEB_DIGEST || 'N/A' }}\` |"
+            echo "| **Effective \`LOG_LEVEL\`** | \`${{ vars.LOG_LEVEL || 'N/A' }}\` |"
+            echo "| **\`MAX_TICKETS_PER_ORDER\`** | \`${{ vars.MAX_TICKETS_PER_ORDER || 'N/A' }}\` |"
+            echo "| **Health Check** | \`${{ steps.health.outcome }}\` |"
+            echo "| **Playwright E2E** | \`${{ steps.e2e.outcome }}\` |"
+            echo "| **Triggered By** | \`${{ github.actor }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up SSH key from runner
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519 ~/.ssh/known_hosts
