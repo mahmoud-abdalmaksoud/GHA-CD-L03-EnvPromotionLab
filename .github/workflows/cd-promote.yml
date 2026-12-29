@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag to promote (e.g. v1.1.0)'
-        required: true
+        description: 'Optional release tag override (leave empty when running from a Tag via "Use workflow from")'
+        required: false
         type: string
 
 permissions:
@@ -19,7 +19,7 @@ jobs:
     uses: ./.github/workflows/_reusable-deploy-vps.yml
     with:
       environment_name: staging
-      release_tag: ${{ github.event.release.tag_name || inputs.release_tag }}
+      release_tag: ${{ github.event.release.tag_name || inputs.release_tag || github.ref_name }}
     secrets: inherit
 
   deploy-production:
@@ -28,5 +28,5 @@ jobs:
     uses: ./.github/workflows/_reusable-deploy-vps.yml
     with:
       environment_name: production
-      release_tag: ${{ github.event.release.tag_name || inputs.release_tag }}
+      release_tag: ${{ github.event.release.tag_name || inputs.release_tag || github.ref_name }}
     secrets: inherit
